@@ -24,9 +24,14 @@ app.config['MAIL_PORT'] = 587
 app.config['MAIL_USE_TLS'] = True
 app.config['MAIL_USERNAME'] = 'pvariya807@gmail.com'
 app.config['MAIL_PASSWORD'] = 'vrso zdmg hkci xlhb'
+app.config['MAIL_DEFAULT_SENDER'] = 'pvariya807@gmail.com'
 
 db = SQLAlchemy(app)
-mail = Mail(app)
+
+# Initialize Flask-Mail
+mail = Mail()
+mail.init_app(app)
+
 login_manager = LoginManager()
 login_manager.init_app(app)
 login_manager.login_view = 'login'
@@ -35,10 +40,19 @@ login_manager.login_view = 'login'
 def _get_serializer():
     return URLSafeTimedSerializer(app.config['SECRET_KEY'])
 
+# OTP generation function
+def generate_otp():
+    import random
+    return str(random.randint(100000, 999999))
+
+# Store OTPs temporarily (in production, use Redis or database)
+otp_store = {}
+
 # Database Models
 class Admin(UserMixin, db.Model):
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(80), unique=True, nullable=False)
+    email = db.Column(db.String(120), nullable=False)
     password_hash = db.Column(db.String(120), nullable=False)
 
 class Intern(db.Model):
@@ -458,30 +472,38 @@ def login():
 @app.route('/forgot_password', methods=['GET', 'POST'])
 def forgot_password():
     if request.method == 'POST':
-        username = request.form.get('username', '').strip()
+        email = request.form.get('email', '').strip()
         
-        admin = Admin.query.filter_by(username=username).first()
-        if not admin:
-            flash('Username not found')
+        # Validate email format
+        if not email or '@' not in email:
+            flash('Please enter a valid email address.')
             return render_template('forgot_password.html')
         
-        # Generate reset token
-        s = _get_serializer()
-        token = s.dumps({'uid': admin.id})
+        # Find admin user
+        admin = Admin.query.filter_by(email=email).first()
+        if not admin:
+            flash('Email not found in system. Please contact administrator.')
+            return render_template('forgot_password.html')
         
-        # Send reset email
+        # Generate OTP
+        otp = generate_otp()
+        otp_store[email] = {
+            'otp': otp,
+            'timestamp': datetime.now(),
+            'admin_id': admin.id
+        }
+        
+        # Send OTP email
         try:
-            reset_url = url_for('reset_password', token=token, _external=True)
-            subject = "Password Reset Request - Intern Management System"
+            subject = "Password Reset OTP - Intern Management System"
             body = f"""
             Hello {admin.username},
             
             You have requested to reset your password for the Intern Management System.
             
-            To reset your password, please click the following link:
-            {reset_url}
+            Your OTP is: {otp}
             
-            This link will expire in 1 hour.
+            This OTP will expire in 10 minutes.
             
             If you did not request this password reset, please ignore this email.
             
@@ -489,52 +511,104 @@ def forgot_password():
             Intern Management System Team
             """
             
-            # Send email using configured email settings
-            if hasattr(app, 'mail') and app.mail:
-                msg = Message(subject, recipients=[admin.email] if hasattr(admin, 'email') else [GMAIL_EMAIL])
-                msg.body = body
-                app.mail.send(msg)
-                flash('Password reset link has been sent to your email address.')
-            else:
-                # Fallback: just show the reset link (for development)
-                flash(f'Password reset link: {reset_url}')
+            # Send email to company email
+            msg = Message(
+                subject=subject, 
+                recipients=[email],
+                sender=app.config['MAIL_USERNAME']
+            )
+            msg.body = body
             
-            return redirect(url_for('login'))
+            # Test email sending
+            print(f"🔧 Attempting to send OTP {otp} to {email}")
+            mail.send(msg)
+            print(f"✅ OTP email sent successfully to {email}")
+            
+            flash('OTP has been sent to your company email address.')
+            
+            # Redirect to OTP verification page
+            return redirect(url_for('verify_otp', email=email))
             
         except Exception as e:
-            flash('Failed to send reset email. Please try again.')
-            print(f"Email error: {e}")
-            return render_template('forgot_password.html')
+            print(f"❌ Email error details: {e}")
+            print(f"❌ Email config: {app.config['MAIL_USERNAME']}")
+            print(f"❌ Mail object: {mail}")
+            
+                    # Fallback: show OTP for development
+        flash(f'Development Mode: OTP is {otp}. Email sending failed: {str(e)}')
+        
+        # Store OTP for manual verification
+        otp_store[email] = {
+            'otp': otp,
+            'timestamp': datetime.now(),
+            'admin_id': admin.id
+        }
+        
+        # Redirect to OTP verification page with manual OTP
+        return redirect(url_for('verify_otp', email=email))
     
     return render_template('forgot_password.html')
 
-@app.route('/reset_password/<token>', methods=['GET', 'POST'])
-def reset_password(token):
-    s = _get_serializer()
-    try:
-        data = s.loads(token, max_age=3600)
-        admin = Admin.query.get(int(data.get('uid')))
-    except SignatureExpired:
-        flash('Reset link has expired. Please request again.')
+@app.route('/verify_otp', methods=['GET', 'POST'])
+def verify_otp():
+    email = request.args.get('email')
+    if not email or email not in otp_store:
+        flash('Invalid request. Please try again.')
         return redirect(url_for('forgot_password'))
-    except BadSignature:
-        flash('Invalid reset link.')
-        return redirect(url_for('forgot_password'))
+    
+    if request.method == 'POST':
+        entered_otp = request.form.get('otp', '').strip()
+        stored_data = otp_store[email]
+        
+        # Check OTP expiry (10 minutes)
+        time_diff = (datetime.now() - stored_data['timestamp']).total_seconds()
+        if time_diff > 600:  # 10 minutes
+            del otp_store[email]
+            flash('OTP has expired. Please request again.')
+            return redirect(url_for('forgot_password'))
+        
+        # Verify OTP
+        if entered_otp == stored_data['otp']:
+            # OTP verified, redirect to reset password
+            admin_id = stored_data['admin_id']
+            return redirect(url_for('reset_password_with_otp', admin_id=admin_id))
+        else:
+            flash('Invalid OTP. Please try again.')
+    
+    return render_template('verify_otp.html', email=email)
 
+@app.route('/reset_password_with_otp/<int:admin_id>', methods=['GET', 'POST'])
+def reset_password_with_otp(admin_id):
+    admin = Admin.query.get(admin_id)
+    if not admin:
+        flash('Invalid request.')
+        return redirect(url_for('login'))
+    
     if request.method == 'POST':
         new_password = request.form.get('new_password', '')
         confirm_password = request.form.get('confirm_password', '')
+        
         if len(new_password) < 6:
             flash('Password must be at least 6 characters long')
             return render_template('reset_password.html')
+        
         if new_password != confirm_password:
             flash('Passwords do not match')
             return render_template('reset_password.html')
+        
+        # Update password
         admin.password_hash = generate_password_hash(new_password)
         db.session.commit()
-        flash('Password has been reset. Please login with your new password.')
+        
+        # Clear OTP from store
+        for username, data in otp_store.items():
+            if data['admin_id'] == admin_id:
+                del otp_store[username]
+                break
+        
+        flash('Password has been reset successfully. Please login with your new password.')
         return redirect(url_for('login'))
-
+    
     return render_template('reset_password.html')
 
 @app.route('/choose_panel')

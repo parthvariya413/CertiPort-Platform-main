@@ -1,60 +1,32 @@
 #!/usr/bin/env python3
 """
-Database migration script to add gender column to Trainee and Intern tables.
-Run this script to update existing database with gender fields if missing.
+Script to add email column to admin table
 """
 
-import sqlite3
-import os
+from app import app, db
+from sqlalchemy import text
 
 def update_database():
-    db_path = 'instance/interns.db'
-    
-    if not os.path.exists(db_path):
-        print(f"Database not found at {db_path}")
-        return
-    
-    conn = sqlite3.connect(db_path)
-    cursor = conn.cursor()
-    
-    try:
-        # Check if gender column already exists on trainee
-        cursor.execute("PRAGMA table_info(trainee)")
-        columns = [column[1] for column in cursor.fetchall()]
+    with app.app_context():
+        try:
+            # Add email column to admin table
+            with db.engine.connect() as conn:
+                conn.execute(text("ALTER TABLE admin ADD COLUMN email VARCHAR(120)"))
+                conn.commit()
+            print("✅ Added email column to admin table")
+        except Exception as e:
+            print(f"ℹ️ Email column might already exist: {e}")
         
-        if 'gender' not in columns:
-            print("Adding gender column to trainee table...")
-            cursor.execute("ALTER TABLE trainee ADD COLUMN gender TEXT DEFAULT 'Male'")
-            
-            # Update existing records to have a default gender
-            cursor.execute("UPDATE trainee SET gender = 'Male' WHERE gender IS NULL")
-            
-            print("Gender column added successfully!")
-            print("All existing trainees have been set to 'Male' by default.")
-            print("You can manually update specific records if needed.")
-        else:
-            print("Gender column already exists in trainee table.")
+        try:
+            # Update admin user with company email
+            with db.engine.connect() as conn:
+                conn.execute(text("UPDATE admin SET email = 'pvariya807@gmail.com' WHERE username = 'admin'"))
+                conn.commit()
+            print("✅ Updated admin with company email")
+        except Exception as e:
+            print(f"ℹ️ Admin email update: {e}")
+        
+        print("Database update completed!")
 
-        # Check if gender column exists on intern
-        cursor.execute("PRAGMA table_info(intern)")
-        intern_columns = [column[1] for column in cursor.fetchall()]
-        if 'gender' not in intern_columns:
-            print("Adding gender column to intern table...")
-            cursor.execute("ALTER TABLE intern ADD COLUMN gender TEXT DEFAULT 'Male'")
-            cursor.execute("UPDATE intern SET gender = 'Male' WHERE gender IS NULL")
-            print("Gender column added to intern table!")
-        else:
-            print("Gender column already exists in intern table.")
-        
-        conn.commit()
-        
-    except Exception as e:
-        print(f"Error updating database: {e}")
-        conn.rollback()
-    finally:
-        conn.close()
-
-if __name__ == "__main__":
-    print("Starting database migration...")
+if __name__ == '__main__':
     update_database()
-    print("Migration completed!")

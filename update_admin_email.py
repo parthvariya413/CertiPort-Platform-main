@@ -1,29 +1,25 @@
 #!/usr/bin/env python3
 """
-Script to update admin accounts with email field and update database schema.
-Run this after adding the email field to the Admin model.
+Script to update admin user with email address
 """
 
 from app import app, db, Admin
-from sqlalchemy import text
 
-def update_database():
+def update_admin_email():
     with app.app_context():
-        # Add email column if it doesn't exist
-        try:
-            db.engine.execute(text("ALTER TABLE admin ADD COLUMN email VARCHAR(120)"))
-            print("✓ Added email column to admin table")
-        except Exception as e:
-            print(f"Email column might already exist: {e}")
+        # Get admin user
+        admin = Admin.query.filter_by(username='admin').first()
         
-        # Update existing admin with email
-        admin = Admin.query.first()
-        if admin and not admin.email:
-            admin.email = 'admin@example.com'  # Default email for existing admin
-            db.session.commit()
-            print("✓ Updated existing admin with default email")
-        
-        print("Database update completed!")
+        if admin:
+            # Add email if not exists
+            if not hasattr(admin, 'email') or not admin.email:
+                admin.email = 'pvariya807@gmail.com'  # Company email
+                db.session.commit()
+                print(f"✅ Admin email updated: {admin.email}")
+            else:
+                print(f"ℹ️ Admin already has email: {admin.email}")
+        else:
+            print("❌ Admin user not found")
 
-if __name__ == "__main__":
-    update_database()
+if __name__ == '__main__':
+    update_admin_email()
