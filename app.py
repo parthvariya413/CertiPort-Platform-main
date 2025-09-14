@@ -1,4 +1,4 @@
-from flask import Flask, render_template, request, redirect, url_for, flash, send_file
+from flask import Flask, render_template, request, redirect, url_for, flash, send_file, session, make_response
 from flask_sqlalchemy import SQLAlchemy
 from flask_mail import Mail, Message
 from datetime import datetime
@@ -44,6 +44,17 @@ def _get_serializer():
 def generate_otp():
     import random
     return str(random.randint(100000, 999999))
+
+# Helper function to add cache control headers
+def add_cache_headers(response):
+    # If response is a string (from render_template), convert to Response object
+    if isinstance(response, str):
+        response = make_response(response)
+    
+    response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+    response.headers['Pragma'] = 'no-cache'
+    response.headers['Expires'] = '0'
+    return response
 
 # Store OTPs temporarily (in production, use Redis or database)
 otp_store = {}
@@ -461,13 +472,15 @@ def login():
         admin = Admin.query.filter_by(username=username).first()
         if admin and check_password_hash(admin.password_hash, password):
             login_user(admin)
-            return redirect(url_for('choose_panel'))
+            response = redirect(url_for('choose_panel'))
+            return add_cache_headers(response)
         else:
             flash('Invalid username or password')
     
     # Check if any admin exists
     admin_exists = Admin.query.first() is not None
-    return render_template('login.html', admin_exists=admin_exists)
+    response = render_template('login.html', admin_exists=admin_exists)
+    return add_cache_headers(response)
 
 @app.route('/forgot_password', methods=['GET', 'POST'])
 def forgot_password():
@@ -614,19 +627,28 @@ def reset_password_with_otp(admin_id):
 @app.route('/choose_panel')
 @login_required
 def choose_panel():
-    return render_template('choose_panel.html')
+    response = render_template('choose_panel.html')
+    return add_cache_headers(response)
 
 @app.route('/logout')
 @login_required
 def logout():
     logout_user()
-    return redirect(url_for('login'))
+    # Clear session data
+    session.clear()
+    # Create response with cache control headers to prevent back navigation
+    response = redirect(url_for('login'))
+    response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+    response.headers['Pragma'] = 'no-cache'
+    response.headers['Expires'] = '0'
+    return response
 
 @app.route('/dashboard')
 @login_required
 def dashboard():
     interns = Intern.query.all()
-    return render_template('dashboard.html', interns=interns)
+    response = render_template('dashboard.html', interns=interns)
+    return add_cache_headers(response)
 
 @app.route('/add_intern', methods=['GET', 'POST'])
 @login_required
@@ -650,8 +672,10 @@ def add_intern():
         db.session.add(intern)
         db.session.commit()
         flash('Intern added successfully!')
-        return redirect(url_for('dashboard'))
-    return render_template('add_intern.html')
+        response = redirect(url_for('dashboard'))
+        return add_cache_headers(response)
+    response = render_template('add_intern.html')
+    return add_cache_headers(response)
 
 @app.route('/approve_intern/<int:intern_id>')
 @login_required
@@ -673,7 +697,8 @@ def approve_intern(intern_id):
 @login_required
 def trainees_dashboard():
     trainees = Trainee.query.all()
-    return render_template('trainees_dashboard.html', trainees=trainees)
+    response = render_template('trainees_dashboard.html', trainees=trainees)
+    return add_cache_headers(response)
 
 @app.route('/add_trainee', methods=['GET', 'POST'])
 @login_required
@@ -697,8 +722,10 @@ def add_trainee():
         db.session.add(trainee)
         db.session.commit()
         flash('Trainee added successfully!')
-        return redirect(url_for('trainees_dashboard'))
-    return render_template('add_trainee.html')
+        response = redirect(url_for('trainees_dashboard'))
+        return add_cache_headers(response)
+    response = render_template('add_trainee.html')
+    return add_cache_headers(response)
 
 @app.route('/approve_trainee/<int:trainee_id>')
 @login_required
@@ -725,6 +752,16 @@ def reject_trainee(trainee_id):
     flash('Trainee rejected successfully!')
     return redirect(url_for('trainees_dashboard'))
 
+@app.route('/delete_trainee/<int:trainee_id>')
+@login_required
+def delete_trainee(trainee_id):
+    trainee = Trainee.query.get_or_404(trainee_id)
+    db.session.delete(trainee)
+    db.session.commit()
+    flash('Trainee deleted successfully!')
+    response = redirect(url_for('trainees_dashboard'))
+    return add_cache_headers(response)
+
 @app.route('/download_trainee_certificate/<int:trainee_id>')
 @login_required
 def download_trainee_certificate(trainee_id):
@@ -749,6 +786,16 @@ def reject_intern(intern_id):
     db.session.commit()
     flash('Intern rejected successfully!')
     return redirect(url_for('dashboard'))
+
+@app.route('/delete_intern/<int:intern_id>')
+@login_required
+def delete_intern(intern_id):
+    intern = Intern.query.get_or_404(intern_id)
+    db.session.delete(intern)
+    db.session.commit()
+    flash('Intern deleted successfully!')
+    response = redirect(url_for('dashboard'))
+    return add_cache_headers(response)
 
 @app.route('/download_certificate/<int:intern_id>')
 @login_required
@@ -813,7 +860,8 @@ def admin_register():
 @login_required
 def admin_management():
     admins = Admin.query.all()
-    return render_template('admin_management.html', admins=admins)
+    response = render_template('admin_management.html', admins=admins)
+    return add_cache_headers(response)
 
 @app.route('/add_admin', methods=['GET', 'POST'])
 @login_required
@@ -825,11 +873,13 @@ def add_admin():
         
         if password != confirm_password:
             flash('Passwords do not match!')
-            return render_template('add_admin.html')
+            response = render_template('add_admin.html')
+            return add_cache_headers(response)
         
         if Admin.query.filter_by(username=username).first():
             flash('Username already exists!')
-            return render_template('add_admin.html')
+            response = render_template('add_admin.html')
+            return add_cache_headers(response)
         
         admin = Admin(
             username=username,
@@ -838,9 +888,11 @@ def add_admin():
         db.session.add(admin)
         db.session.commit()
         flash('New admin added successfully!')
-        return redirect(url_for('admin_management'))
+        response = redirect(url_for('admin_management'))
+        return add_cache_headers(response)
     
-    return render_template('add_admin.html')
+    response = render_template('add_admin.html')
+    return add_cache_headers(response)
 
 @app.route('/delete_admin/<int:admin_id>')
 @login_required
